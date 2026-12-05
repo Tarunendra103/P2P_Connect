@@ -43,6 +43,12 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
+    // 503: cloud storage (S3 / MinIO) is down or unreachable
+    @ExceptionHandler(software.amazon.awssdk.core.exception.SdkException.class)
+    public ResponseEntity<Map<String, Object>> handleStorage(software.amazon.awssdk.core.exception.SdkException ex) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "Cloud storage is unavailable right now");
+    }
+
     // 409: the DATABASE unique constraint caught a duplicate (the race condition case!)
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Map<String, Object>> handleDbConflict(DataIntegrityViolationException ex) {

@@ -1,6 +1,7 @@
 package com.tarun.p2pconnect.controller;
 
 import com.tarun.p2pconnect.dto.AckRequest;
+import com.tarun.p2pconnect.dto.DownloadUrlResponse;
 import com.tarun.p2pconnect.dto.FailRequest;
 import com.tarun.p2pconnect.dto.InitiateTransferRequest;
 import com.tarun.p2pconnect.dto.TransferDto;
@@ -16,7 +17,7 @@ import java.util.List;
 
 /**
  * REST endpoints for file transfers. Notice: NONE of them accepts file bytes.
- * Only metadata (name, size, checksum) and status changes go through the server.
+ * Only metadata (name, size, checksum), status changes and signed S3 links go through the server.
  */
 @RestController
 @RequestMapping("/api/transfers")
@@ -41,6 +42,24 @@ public class TransferController {
     public TransferDto fail(Authentication auth, @PathVariable Long id,
                             @Valid @RequestBody(required = false) FailRequest body) {
         return transferService.fail(id, auth.getName(), body == null ? null : body.reason());
+    }
+
+    // S3: sender's browser finished uploading -> server verifies the object -> PENDING
+    @PostMapping("/{id}/uploaded")
+    public TransferDto uploaded(Authentication auth, @PathVariable Long id) {
+        return transferService.confirmUpload(id, auth.getName());
+    }
+
+    // S3: files waiting for me (offline delivery)
+    @GetMapping("/pending")
+    public List<TransferDto> pending(Authentication auth) {
+        return transferService.pendingFor(auth.getName());
+    }
+
+    // S3: a short-lived signed link to download one file directly from storage
+    @GetMapping("/{id}/download")
+    public DownloadUrlResponse download(Authentication auth, @PathVariable Long id) {
+        return transferService.downloadUrl(id, auth.getName());
     }
 
     @GetMapping("/with/{username}")

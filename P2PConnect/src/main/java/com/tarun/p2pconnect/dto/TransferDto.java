@@ -18,5 +18,6 @@ public record TransferDto(
         long transferredBytes,
         String failureReason,
         LocalDateTime createdAt,
-        LocalDateTime completedAt
+        LocalDateTime completedAt,
+        String uploadUrl          // only for S3 transfers, only in the sender's first response
 ) {}

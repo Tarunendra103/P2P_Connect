@@ -8,6 +8,8 @@ import java.time.LocalDateTime;
 /**
  * Information ABOUT a file - never the file itself.
  * For direct WebRTC transfers s3ObjectKey stays NULL: the bytes never touch the server.
+ * For offline receivers the file sits TEMPORARILY in S3 under s3ObjectKey, and is deleted
+ * once every receiver has it (storageDeletedAt records when).
  */
 @Entity
 @Table(name = "files")
@@ -45,7 +47,10 @@ public class FileMetadata {
     private LocalDateTime createdAt;
 
     @Column(name = "expires_at")
-    private LocalDateTime expiresAt; // used for S3 files in Phase 4
+    private LocalDateTime expiresAt;        // S3 files: deleted after this time if not delivered
+
+    @Column(name = "storage_deleted_at")
+    private LocalDateTime storageDeletedAt; // S3 files: when the object was removed from storage
 
     @PrePersist
     protected void onCreate() {

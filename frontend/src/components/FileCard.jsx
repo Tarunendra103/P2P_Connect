@@ -1,30 +1,41 @@
 import { formatSize } from '../webrtc/hash.js';
 
-const STATUS_LABEL = {
-  INITIATED: 'Connecting…',
-  IN_PROGRESS: 'Transferring',
-  DELIVERED: 'Delivered',
-  INTERRUPTED: 'Interrupted',
-  FAILED: 'Failed',
-};
+function statusLabel(t, mine) {
+  if (t.downloading) return 'Downloading';
+  switch (t.status) {
+    case 'INITIATED': return 'Connecting…';
+    case 'UPLOADING': return 'Uploading to cloud';
+    case 'IN_PROGRESS': return 'Transferring';
+    case 'PENDING': return mine ? 'Waiting for receiver' : 'Ready to download';
+    case 'DELIVERED': return 'Delivered';
+    case 'INTERRUPTED': return 'Interrupted';
+    case 'FAILED': return 'Failed';
+    case 'EXPIRED': return 'Expired';
+    default: return t.status;
+  }
+}
 
 function formatTime(iso) {
   return iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
 /** One file transfer shown inside the chat. */
-export default function FileCard({ transfer: t, me }) {
+export default function FileCard({ transfer: t, me, onDownload }) {
   const mine = t.from === me;
-  const moving = t.status === 'INITIATED' || t.status === 'IN_PROGRESS';
+  const cloud = t.method === 'S3';
+  const moving = t.downloading || ['INITIATED', 'UPLOADING', 'IN_PROGRESS'].includes(t.status);
   const bytes = t.progress ?? t.transferredBytes ?? 0;
   const percent = t.fileSize ? Math.min(100, Math.floor((bytes * 100) / t.fileSize)) : 0;
-  const problem = t.status === 'FAILED' || t.status === 'INTERRUPTED' ? t.failureReason || t.localError : null;
+  const problem = ['FAILED', 'INTERRUPTED', 'EXPIRED'].includes(t.status)
+    ? t.failureReason || t.localError
+    : t.localError;
+  const pillClass = t.downloading ? 'in_progress' : t.status?.toLowerCase();
 
   return (
     <div className={`msg file-card ${mine ? 'mine' : ''}`}>
       <div className="file-name">📄 {t.fileName}</div>
       <div className="file-info">
-        {formatSize(t.fileSize)} · {t.method === 'S3' ? 'via cloud (S3)' : 'direct (WebRTC)'}
+        {formatSize(t.fileSize)} · {cloud ? 'via cloud (temporary S3)' : 'direct (WebRTC)'}
       </div>
 
       {moving && (
@@ -34,18 +45,33 @@ export default function FileCard({ transfer: t, me }) {
       )}
 
       <div className="file-status">
-        <span className={`status-pill ${t.status?.toLowerCase()}`}>{STATUS_LABEL[t.status] || t.status}</span>
+        <span className={`status-pill ${pillClass}`}>{statusLabel(t, mine)}</span>
         {moving && <span className="hint"> {percent}%</span>}
       </div>
 
       {t.status === 'DELIVERED' && <div className="verified">SHA-256 verified ✓</div>}
       {problem && <div className="file-error">{problem}</div>}
 
-      {!mine && t.blobUrl && (
-        <a className="download" href={t.blobUrl} download={t.fileName}>Download</a>
+      {/* Receiver: cloud file waiting -> download it */}
+      {!mine && cloud && t.status === 'PENDING' && !t.downloading && (
+        <button type="button" className="download" onClick={() => onDownload(t)}>Download</button>
       )}
-      {!mine && t.status === 'DELIVERED' && !t.blobUrl && (
-        <div className="hint small">Received earlier. Files are never stored on the server.</div>
+
+      {/* Receiver: file is in this browser -> save it again */}
+      {!mine && t.blobUrl && (
+        <a className="download" href={t.blobUrl} download={t.fileName}>Save again</a>
+      )}
+
+      {t.status === 'DELIVERED' && !t.blobUrl && (
+        <div className="hint small">
+          {cloud
+            ? 'Delivered. The temporary cloud copy has been deleted.'
+            : mine ? 'Sent directly. The file was never stored on the server.'
+                   : 'Received earlier. Files are never stored on the server.'}
+        </div>
+      )}
+      {mine && cloud && t.status === 'PENDING' && (
+        <div className="hint small">Stored temporarily until {t.to} downloads it</div>
       )}
 
       <div className="meta">{formatTime(t.createdAt)}</div>

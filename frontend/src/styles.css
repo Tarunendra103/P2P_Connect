@@ -207,3 +207,7 @@ h3 {
   text-decoration: none;
   font-size: 13px;
 }
+.status-pill.uploading { background: #dbeafe; color: #1d4ed8; }
+.status-pill.pending   { background: #ede9fe; color: #6d28d9; }
+.status-pill.expired   { background: #e5e7eb; color: #4b5563; }
+button.download { border: none; cursor: pointer; }

@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { useChatSocket } from '../hooks/useChatSocket.js';
 import { createReceiver, createSender } from '../webrtc/peerTransfer.js';
 import { sha256Hex } from '../webrtc/hash.js';
+import { downloadFromCloud, saveBlob, uploadToCloud } from '../webrtc/cloudTransfer.js';
 import Sidebar from './Sidebar.jsx';
 import ChatWindow from './ChatWindow.jsx';
 import Toast from './Toast.jsx';
@@ -11,7 +12,7 @@ import Toast from './Toast.jsx';
 // so keep test files reasonable.
 const MAX_FILE_SIZE = 200 * 1024 * 1024;   // 200 MB
 
-const FINAL_STATUSES = ['DELIVERED', 'FAILED', 'INTERRUPTED'];
+const FINAL_STATUSES = ['DELIVERED', 'FAILED', 'INTERRUPTED', 'EXPIRED'];
 
 /**
  * The main screen. Holds ALL chat data and reacts to live events from the server.
@@ -54,9 +55,26 @@ export default function ChatPage({ session, onLogout }) {
     setRequests(await api('/api/contacts/requests'));
   }, []);
 
+  // Files sent to me while I was offline (stored temporarily in the cloud)
+  const loadPendingFiles = useCallback(async () => {
+    const pending = await api('/api/transfers/pending');
+    if (pending.length === 0) return;
+    setTransfers((prev) => {
+      const next = { ...prev };
+      pending.forEach((t) => { next[t.id] = { ...prev[t.id], ...t }; });
+      return next;
+    });
+    setUnread((prev) => {
+      const next = { ...prev };
+      pending.forEach((t) => { next[t.from] = (next[t.from] || 0) + 1; });
+      return next;
+    });
+    showToast(`${pending.length} file(s) were sent to you while you were offline`);
+  }, [showToast]);
+
   useEffect(() => {
-    Promise.all([loadContacts(), loadRequests()]).catch((err) => showToast(err.message));
-  }, [loadContacts, loadRequests, showToast]);
+    Promise.all([loadContacts(), loadRequests(), loadPendingFiles()]).catch((err) => showToast(err.message));
+  }, [loadContacts, loadRequests, loadPendingFiles, showToast]);
 
   // Close every WebRTC connection when leaving the page (logout)
   useEffect(() => {
@@ -171,6 +189,15 @@ export default function ChatPage({ session, onLogout }) {
 
   // Server says a transfer changed (DELIVERED / FAILED / INTERRUPTED)
   function handleTransferUpdate(transfer) {
+    // A file for me just finished uploading to the cloud (I came online during the upload)
+    const isNewForMe = transfer.to === me && transfer.method === 'S3' && transfer.status === 'PENDING';
+    if (isNewForMe) {
+      bumpUnread(transfer.from);
+      showToast(`${transfer.from} sent you ${transfer.fileName}`);
+    }
+    // Safely in cloud storage -> the sender no longer needs to keep the original
+    if (transfer.status === 'PENDING') filesRef.current.delete(transfer.id);
+
     upsertTransfer(transfer.id, transfer);
     if (FINAL_STATUSES.includes(transfer.status)) {
       finalizedRef.current.add(transfer.id);
@@ -299,7 +326,13 @@ export default function ChatPage({ session, onLogout }) {
       filesRef.current.set(transfer.id, file);   // keep the original until it's delivered
       upsertTransfer(transfer.id, { ...transfer, progress: 0 });
 
-      // 3) Open the direct connection and stream the file
+      // 3a) Receiver is OFFLINE -> the server chose cloud storage (Task 2)
+      if (transfer.method === 'S3') {
+        sendViaCloud(transfer, file);
+        return;
+      }
+
+      // 3b) Receiver is ONLINE -> open the direct connection and stream the file (Task 1)
       const sender = createSender({
         transfer,
         file,
@@ -312,6 +345,54 @@ export default function ChatPage({ session, onLogout }) {
       showToast(err.message);
     } finally {
       setPreparing(false);
+    }
+  }
+
+  /** Upload to cloud storage with the signed link, then let the server verify it. */
+  async function sendViaCloud(transfer, file) {
+    try {
+      await uploadToCloud({
+        url: transfer.uploadUrl,
+        file,
+        contentType: transfer.contentType,
+        onProgress: (bytes) => upsertTransfer(transfer.id, { progress: bytes }),
+      });
+      // The server checks storage itself before marking it PENDING
+      const result = await api(`/api/transfers/${transfer.id}/uploaded`, { method: 'POST' });
+      upsertTransfer(result.id, result);
+      if (result.status === 'PENDING') {
+        showToast(`Uploaded. ${transfer.to} will get it when they come online`);
+      }
+    } catch (err) {
+      reportFailure(transfer.id, err.message);
+    }
+  }
+
+  /** RECEIVER: download a file that waited in cloud storage, verify it, acknowledge it. */
+  async function downloadCloudFile(transfer) {
+    upsertTransfer(transfer.id, { downloading: true, progress: 0, localError: null });
+    try {
+      const { url } = await api(`/api/transfers/${transfer.id}/download`);
+      const blob = await downloadFromCloud({
+        url,
+        onProgress: (bytes) => upsertTransfer(transfer.id, { progress: bytes }),
+      });
+
+      // Same integrity check as WebRTC: the SERVER compares checksums
+      const checksum = await sha256Hex(await blob.arrayBuffer());
+      const result = await api(`/api/transfers/${transfer.id}/ack`, { method: 'POST', body: { checksum } });
+
+      const changes = { ...result, downloading: false };
+      if (result.status === 'DELIVERED') {
+        changes.blobUrl = URL.createObjectURL(blob);
+        saveBlob(changes.blobUrl, transfer.fileName);
+      } else {
+        showToast(`${transfer.fileName}: checksum mismatch, file rejected`);
+      }
+      upsertTransfer(transfer.id, changes);
+    } catch (err) {
+      upsertTransfer(transfer.id, { downloading: false, localError: err.message });
+      showToast(err.message);
     }
   }
 
@@ -365,7 +446,8 @@ export default function ChatPage({ session, onLogout }) {
             items={chatItems}
             onSend={sendMessage}
             onSendFile={sendFile}
-            canSendFile={activeOnline && !preparing}
+            onDownloadFile={downloadCloudFile}
+            canSendFile={!preparing}
             preparing={preparing}
           />
         ) : (

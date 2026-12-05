@@ -5,7 +5,7 @@ function formatTime(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export default function ChatWindow({ me, contact, online, items, onSend, onSendFile, canSendFile, preparing }) {
+export default function ChatWindow({ me, contact, online, items, onSend, onSendFile, onDownloadFile, canSendFile, preparing }) {
   const [text, setText] = useState('');
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
@@ -38,7 +38,7 @@ export default function ChatWindow({ me, contact, online, items, onSend, onSendF
     ? 'Preparing file…'
     : online
       ? 'Send a file directly (WebRTC)'
-      : 'Contact is offline. Offline file delivery comes in Phase 4';
+      : 'Contact is offline: the file will wait in cloud storage until they come online';
 
   return (
     <div className="chat-panel">
@@ -51,7 +51,7 @@ export default function ChatWindow({ me, contact, online, items, onSend, onSendF
       <div className="messages">
         {items.map((item) => {
           if (item.kind === 'file') {
-            return <FileCard key={item.key} transfer={item.data} me={me} />;
+            return <FileCard key={item.key} transfer={item.data} me={me} onDownload={onDownloadFile} />;
           }
           const m = item.data;
           const mine = m.from === me;

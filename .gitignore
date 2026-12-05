@@ -1,0 +1,17 @@
+# Root ignore file (for a repo that contains both P2PConnect/ backend and frontend/)
+
+# Secrets - never commit
+.env
+.env.local
+
+# Build output
+P2PConnect/target/
+frontend/dist/
+frontend/node_modules/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

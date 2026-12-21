@@ -7,6 +7,7 @@ import { downloadFromCloud, saveBlob, uploadToCloud } from '../webrtc/cloudTrans
 import Sidebar from './Sidebar.jsx';
 import ChatWindow from './ChatWindow.jsx';
 import Toast from './Toast.jsx';
+import MultiSendDialog from './MultiSendDialog.jsx';
 
 // The whole file is held in browser memory (for hashing and on the receiving side),
 // so keep test files reasonable.
@@ -28,6 +29,7 @@ export default function ChatPage({ session, onLogout }) {
   const [unread, setUnread] = useState({});               // { username: count }
   const [active, setActive] = useState(null);             // username of the open chat
   const [preparing, setPreparing] = useState(false);      // hashing a file before sending
+  const [multiSendOpen, setMultiSendOpen] = useState(false); // Task 4 dialog
   const [toast, setToast] = useState('');
 
   const activeRef = useRef(null);       // latest "active", readable inside async code
@@ -36,6 +38,9 @@ export default function ChatPage({ session, onLogout }) {
   const filesRef = useRef(new Map());   // transferId -> original File (sender keeps it until delivered)
   const serverProgressRef = useRef(new Map()); // transferId -> last % reported to the server
   const finalizedRef = useRef(new Set());      // transferIds the server has already decided
+  const autoRetriedRef = useRef(new Set());    // Task 3: transfers we already fell back to the cloud for
+  const retryInputRef = useRef(null);          // file picker used when retrying after a page reload
+  const retryTargetRef = useRef(null);         // which transfer that picker is for
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -206,6 +211,20 @@ export default function ChatPage({ session, onLogout }) {
       // the original is needed to retry (Task 3, Phase 5).
       if (transfer.status === 'DELIVERED') filesRef.current.delete(transfer.id);
     }
+
+    // Task 3, scenario B: the RECEIVER dropped during a direct transfer, but I (the sender)
+    // still have the file -> retry automatically. The server sees the receiver is offline
+    // and switches this file to cloud storage, so it's delivered when they come back.
+    const canFallBack = transfer.status === 'INTERRUPTED'
+      && transfer.from === me
+      && transfer.method === 'WEBRTC'
+      && !transfer.retriedAsId
+      && filesRef.current.has(transfer.id)
+      && !autoRetriedRef.current.has(transfer.id);
+    if (canFallBack) {
+      autoRetriedRef.current.add(transfer.id);
+      setTimeout(() => retryTransfer(transfer), 500);
+    }
   }
 
   function handleSignal(ev) {
@@ -293,29 +312,29 @@ export default function ChatPage({ session, onLogout }) {
     return ok;
   }
 
-  // SENDER: user picked a file
-  async function sendFile(file) {
-    const to = active;
-    if (!to) return;
+  // SENDER: send one file to one or more people (Tasks 1, 2 and 4)
+  async function sendFileTo(file, receivers) {
+    if (!receivers.length) return null;
     if (file.size === 0) {
       showToast('That file is empty');
-      return;
+      return null;
     }
     if (file.size > MAX_FILE_SIZE) {
       showToast('For this demo, files must be under 200 MB');
-      return;
+      return null;
     }
 
     setPreparing(true);
     try {
-      // 1) Fingerprint the file BEFORE sending, so the receiver can verify it
+      // 1) Fingerprint the file ONCE, before sending, so every receiver can verify it
       const checksum = await sha256Hex(await file.arrayBuffer());
 
-      // 2) Tell the server ABOUT the file (no bytes!) -> server notifies the receiver
-      const transfer = await api('/api/transfers', {
+      // 2) Tell the server ABOUT the file (no bytes!). It splits the receivers:
+      //    online -> WebRTC each, offline -> one shared cloud copy
+      const batch = await api('/api/transfers/batch', {
         method: 'POST',
         body: {
-          receiver: to,
+          receivers,
           fileName: file.name,
           fileSize: file.size,
           contentType: file.type || 'application/octet-stream',
@@ -323,16 +342,34 @@ export default function ChatPage({ session, onLogout }) {
         },
       });
 
+      // 3) Start every transfer
+      startTransfers(batch, file);
+      return batch;
+    } catch (err) {
+      showToast(err.message);
+      return null;
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  /** The 📎 button in a chat = the same thing with one receiver. */
+  function sendFile(file) {
+    if (active) sendFileTo(file, [active]);
+  }
+
+  /** Start the transfers the server created: a WebRTC sender per online receiver, ONE upload for the rest. */
+  function startTransfers(batch, file) {
+    const cloudTransfers = [];
+    for (const transfer of batch.transfers) {
       filesRef.current.set(transfer.id, file);   // keep the original until it's delivered
       upsertTransfer(transfer.id, { ...transfer, progress: 0 });
 
-      // 3a) Receiver is OFFLINE -> the server chose cloud storage (Task 2)
       if (transfer.method === 'S3') {
-        sendViaCloud(transfer, file);
-        return;
+        cloudTransfers.push(transfer);
+        continue;
       }
-
-      // 3b) Receiver is ONLINE -> open the direct connection and stream the file (Task 1)
+      // Receiver is ONLINE -> open a direct connection and stream the file (Task 1)
       const sender = createSender({
         transfer,
         file,
@@ -341,6 +378,68 @@ export default function ChatPage({ session, onLogout }) {
         onError: (reason) => reportFailure(transfer.id, reason),
       });
       peersRef.current.set(transfer.id, sender);
+    }
+    if (cloudTransfers.length > 0) {
+      uploadSharedCopy(batch, file, cloudTransfers);
+    }
+  }
+
+  /**
+   * Upload ONE copy to cloud storage with the signed link (Task 2), even if several
+   * receivers are offline (Task 4), then let the server verify it.
+   */
+  async function uploadSharedCopy(batch, file, cloudTransfers) {
+    try {
+      await uploadToCloud({
+        url: batch.uploadUrl,
+        file,
+        contentType: cloudTransfers[0].contentType,
+        onProgress: (bytes) => cloudTransfers.forEach((t) => upsertTransfer(t.id, { progress: bytes })),
+      });
+      // The server checks storage itself, then marks every offline receiver PENDING
+      const results = await api(`/api/transfers/files/${batch.fileId}/uploaded`, { method: 'POST' });
+      results.forEach((r) => upsertTransfer(r.id, r));
+      if (results.some((r) => r.status === 'PENDING')) {
+        const names = cloudTransfers.map((t) => t.to).join(', ');
+        showToast(`Uploaded once to the cloud. ${names} will get it when they come online`);
+      }
+    } catch (err) {
+      cloudTransfers.forEach((t) => reportFailure(t.id, err.message));
+    }
+  }
+
+  /**
+   * Task 3: retry an interrupted or failed transfer.
+   * The original file is still in memory unless the page was reloaded; then the user
+   * picks it again and we check it's the SAME file (same SHA-256) before retrying.
+   */
+  async function retryTransfer(transfer, pickedFile) {
+    const file = filesRef.current.get(transfer.id) || pickedFile;
+    if (!file) {
+      // Page was reloaded -> ask for the file again
+      retryTargetRef.current = transfer;
+      retryInputRef.current?.click();
+      return;
+    }
+
+    setPreparing(true);
+    try {
+      let checksum = transfer.checksum;
+      if (!filesRef.current.has(transfer.id)) {
+        checksum = await sha256Hex(await file.arrayBuffer());
+        if (checksum !== transfer.checksum) {
+          showToast(`That isn't the same file as ${transfer.fileName}`);
+          return;
+        }
+      }
+      const batch = await api(`/api/transfers/${transfer.id}/retry`, { method: 'POST', body: { checksum } });
+      filesRef.current.delete(transfer.id);
+      startTransfers(batch, file);
+
+      const next = batch.transfers[0];
+      showToast(next.method === 'S3'
+        ? `${transfer.to} is offline, so the file goes through the cloud instead`
+        : `Retrying ${transfer.fileName} directly to ${transfer.to}`);
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -348,24 +447,12 @@ export default function ChatPage({ session, onLogout }) {
     }
   }
 
-  /** Upload to cloud storage with the signed link, then let the server verify it. */
-  async function sendViaCloud(transfer, file) {
-    try {
-      await uploadToCloud({
-        url: transfer.uploadUrl,
-        file,
-        contentType: transfer.contentType,
-        onProgress: (bytes) => upsertTransfer(transfer.id, { progress: bytes }),
-      });
-      // The server checks storage itself before marking it PENDING
-      const result = await api(`/api/transfers/${transfer.id}/uploaded`, { method: 'POST' });
-      upsertTransfer(result.id, result);
-      if (result.status === 'PENDING') {
-        showToast(`Uploaded. ${transfer.to} will get it when they come online`);
-      }
-    } catch (err) {
-      reportFailure(transfer.id, err.message);
-    }
+  function handleRetryFilePicked(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = retryTargetRef.current;
+    retryTargetRef.current = null;
+    if (file && target) retryTransfer(target, file);
   }
 
   /** RECEIVER: download a file that waited in cloud storage, verify it, acknowledge it. */
@@ -435,6 +522,7 @@ export default function ChatPage({ session, onLogout }) {
         onAddContact={addContact}
         onRespond={respondToRequest}
         onLogout={onLogout}
+        onOpenMultiSend={() => setMultiSendOpen(true)}
       />
 
       <main className="chat">
@@ -447,6 +535,7 @@ export default function ChatPage({ session, onLogout }) {
             onSend={sendMessage}
             onSendFile={sendFile}
             onDownloadFile={downloadCloudFile}
+            onRetryFile={retryTransfer}
             canSendFile={!preparing}
             preparing={preparing}
           />
@@ -454,6 +543,19 @@ export default function ChatPage({ session, onLogout }) {
           <div className="empty">Select a contact to start chatting</div>
         )}
       </main>
+
+      {multiSendOpen && (
+        <MultiSendDialog
+          contacts={contacts}
+          transfers={transfers}
+          preparing={preparing}
+          onSend={sendFileTo}
+          onClose={() => setMultiSendOpen(false)}
+        />
+      )}
+
+      {/* Task 3: used only when retrying after a page reload (the original file is no longer in memory) */}
+      <input type="file" ref={retryInputRef} onChange={handleRetryFilePicked} hidden />
 
       <Toast message={toast} />
     </div>

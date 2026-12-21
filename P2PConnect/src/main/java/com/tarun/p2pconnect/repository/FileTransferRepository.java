@@ -39,6 +39,9 @@ public interface FileTransferRepository extends JpaRepository<FileTransfer, Long
                                                                            DeliveryMethod method,
                                                                            TransferStatus status);
 
+    // Task 4: all transfers of one shared file with a given method + status (e.g. every UPLOADING one)
+    List<FileTransfer> findByFileAndMethodAndStatus(FileMetadata file, DeliveryMethod method, TransferStatus status);
+
     // Is anyone still waiting for this stored file? (decides if the S3 object can be deleted)
     boolean existsByFileAndStatusIn(FileMetadata file, Collection<TransferStatus> statuses);
 

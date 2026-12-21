@@ -1,6 +1,9 @@
 package com.tarun.p2pconnect.controller;
 
 import com.tarun.p2pconnect.dto.AckRequest;
+import com.tarun.p2pconnect.dto.BatchTransferRequest;
+import com.tarun.p2pconnect.dto.BatchTransferResponse;
+import com.tarun.p2pconnect.dto.RetryRequest;
 import com.tarun.p2pconnect.dto.DownloadUrlResponse;
 import com.tarun.p2pconnect.dto.FailRequest;
 import com.tarun.p2pconnect.dto.InitiateTransferRequest;
@@ -30,6 +33,26 @@ public class TransferController {
     public ResponseEntity<TransferDto> initiate(Authentication auth,
                                                 @Valid @RequestBody InitiateTransferRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED).body(transferService.initiate(auth.getName(), body));
+    }
+
+    // Task 4: one file -> many recipients (online ones get WebRTC, offline ones share one S3 copy)
+    @PostMapping("/batch")
+    public ResponseEntity<BatchTransferResponse> initiateBatch(Authentication auth,
+                                                               @Valid @RequestBody BatchTransferRequest body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(transferService.initiateBatch(auth.getName(), body));
+    }
+
+    // Task 4: the ONE shared upload finished -> every offline recipient becomes PENDING
+    @PostMapping("/files/{fileId}/uploaded")
+    public List<TransferDto> fileUploaded(Authentication auth, @PathVariable Long fileId) {
+        return transferService.confirmFileUpload(fileId, auth.getName());
+    }
+
+    // Task 3: retry an interrupted / failed transfer with the same file (same SHA-256)
+    @PostMapping("/{id}/retry")
+    public ResponseEntity<BatchTransferResponse> retry(Authentication auth, @PathVariable Long id,
+                                                       @Valid @RequestBody RetryRequest body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(transferService.retry(id, auth.getName(), body.checksum()));
     }
 
     @PostMapping("/{id}/ack")

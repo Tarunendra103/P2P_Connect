@@ -11,6 +11,7 @@ export default function Sidebar({
   onAddContact,    // async (username) => throws on error
   onRespond,       // (contactId, accept)
   onLogout,
+  onOpenMultiSend, // Task 4
 }) {
   const [newContact, setNewContact] = useState('');
   const [addMessage, setAddMessage] = useState('');
@@ -54,6 +55,10 @@ export default function Sidebar({
         <button type="submit">Add</button>
       </form>
       <p className="hint sidebar-msg">{addMessage}</p>
+
+      <div className="multi-send">
+        <button type="button" onClick={onOpenMultiSend}>📤 Send a file to several contacts</button>
+      </div>
 
       {requests.length > 0 && (
         <>

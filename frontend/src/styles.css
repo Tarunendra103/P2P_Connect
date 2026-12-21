@@ -211,3 +211,44 @@ h3 {
 .status-pill.pending   { background: #ede9fe; color: #6d28d9; }
 .status-pill.expired   { background: #e5e7eb; color: #4b5563; }
 button.download { border: none; cursor: pointer; }
+
+/* ---------- Task 4: send to several contacts ---------- */
+.multi-send { padding: 4px 16px 0; }
+.multi-send button { width: 100%; }
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+.dialog {
+  width: 440px;
+  max-height: 80vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .2);
+}
+.dialog-head { display: flex; justify-content: space-between; align-items: center; }
+.dialog-list-head { display: flex; justify-content: space-between; align-items: center; }
+.dialog-list { list-style: none; border: 1px solid #e4e6eb; border-radius: 8px; }
+.dialog-list li { border-bottom: 1px solid #f0f2f5; }
+.dialog-list li:last-child { border-bottom: none; }
+.dialog-list label { display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; }
+.dialog-list input[type='checkbox'] { width: auto; }
+.dialog-list .name { flex: 1; }
+.link-button { border: none; background: none; color: #2563eb; padding: 0; }
+button.wide { width: 100%; padding: 9px; }
+.file-pick input { padding: 6px; }
+
+.status-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.status-table th, .status-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e4e6eb; }
+.status-table th { font-size: 12px; color: #65676b; font-weight: 600; }

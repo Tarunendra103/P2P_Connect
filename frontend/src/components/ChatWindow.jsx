@@ -5,7 +5,7 @@ function formatTime(iso) {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export default function ChatWindow({ me, contact, online, items, onSend, onSendFile, onDownloadFile, canSendFile, preparing }) {
+export default function ChatWindow({ me, contact, online, items, onSend, onSendFile, onDownloadFile, onRetryFile, canSendFile, preparing }) {
   const [text, setText] = useState('');
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
@@ -51,7 +51,7 @@ export default function ChatWindow({ me, contact, online, items, onSend, onSendF
       <div className="messages">
         {items.map((item) => {
           if (item.kind === 'file') {
-            return <FileCard key={item.key} transfer={item.data} me={me} onDownload={onDownloadFile} />;
+            return <FileCard key={item.key} transfer={item.data} me={me} onDownload={onDownloadFile} onRetry={onRetryFile} />;
           }
           const m = item.data;
           const mine = m.from === me;

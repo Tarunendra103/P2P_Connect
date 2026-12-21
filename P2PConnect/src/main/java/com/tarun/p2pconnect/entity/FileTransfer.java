@@ -58,6 +58,11 @@ public class FileTransfer {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
+    // Task 3: when an interrupted/failed transfer is retried, this points to the NEW transfer.
+    // A transfer that was retried can never be delivered itself -> no duplicate deliveries.
+    @Column(name = "retried_as_id")
+    private Long retriedAsId;
+
     @PrePersist
     protected void onCreate() {
         this.startedAt = LocalDateTime.now();

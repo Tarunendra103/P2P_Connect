@@ -20,7 +20,7 @@ function formatTime(iso) {
 }
 
 /** One file transfer shown inside the chat. */
-export default function FileCard({ transfer: t, me, onDownload }) {
+export default function FileCard({ transfer: t, me, onDownload, onRetry }) {
   const mine = t.from === me;
   const cloud = t.method === 'S3';
   const moving = t.downloading || ['INITIATED', 'UPLOADING', 'IN_PROGRESS'].includes(t.status);
@@ -70,6 +70,14 @@ export default function FileCard({ transfer: t, me, onDownload }) {
                    : 'Received earlier. Files are never stored on the server.'}
         </div>
       )}
+      {/* Task 3: the sender can retry an interrupted or failed transfer */}
+      {mine && ['INTERRUPTED', 'FAILED'].includes(t.status) && !t.retriedAsId && (
+        <button type="button" className="download" onClick={() => onRetry(t)}>Retry</button>
+      )}
+      {t.retriedAsId && (
+        <div className="hint small">Retried. See the newer card below.</div>
+      )}
+
       {mine && cloud && t.status === 'PENDING' && (
         <div className="hint small">Stored temporarily until {t.to} downloads it</div>
       )}
